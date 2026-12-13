@@ -1,81 +1,40 @@
-# Зависимости fedyalib (каталог `lib/` на диске CIRCUITPY)
+# Зависимости для CircuitPython 10.x
 
-`fedyalib` намеренно почти не имеет внешних зависимостей: ядро
-(контекст, события, конфиг, логгер, OTA-примитивы) работает на чистом
-CircuitPython. HTTP-клиент — единственное место, куда подключаются
-библиотеки из **Adafruit CircuitPython Bundle**.
+Ядро fedyalib не требует внешних библиотек. Для HTTP, claim и сетевого OTA
+скачайте **10.x mpy bundle** из [Adafruit CircuitPython Bundle](https://github.com/adafruit/Adafruit_CircuitPython_Bundle/releases) и скопируйте из его `lib/` в `CIRCUITPY/lib/`:
 
-## Обязательные для сетевых функций (HTTP / OTA / claim)
+* `adafruit_requests.mpy` — HTTP;
+* `adafruit_connection_manager.mpy` — зависимость актуального `adafruit_requests`.
 
-Скопируйте из свежего [Adafruit CircuitPython Bundle](https://github.com/adafruit/Adafruit_CircuitPython_Bundle/releases)
-(раздел `lib/` архива) в `CIRCUITPY/lib/`:
+Используйте оба файла из одного бандла для 10.x; `.mpy` из другого
+мажорного бандла может не загрузиться. Вместо `.mpy` можно использовать
+соответствующие исходные `.py` из исходного бандла; не кладите обе версии
+одного модуля одновременно. Дополнительные зависимости иных версий библиотек
+сверяйте с их документацией. Модули `wifi`, `socketpool`, `ssl`, `json`, `os`,
+`sys`, `gc`, `time` предоставляются прошивкой подходящей платы ESP32-S3.
 
-| Файл | Зачем нужен |
-|---|---|
-| `adafruit_requests.mpy` (или `.py`) | HTTP-клиент, поверх него работает `fedyalib.net` и скачивание OTA |
-| `adafruit_connection_manager.mpy` (или каталог `adafruit_connection_manager/`) | пул соединений/SSL, используется новыми версиями `adafruit_requests` |
-
-Версию `.mpy` (скомпилированную) предпочитайте: она меньше ест RAM и
-читается быстрее. Для прошивки Zest (CircuitPython 9.x) берите mpy из
-bundle с пометкой **CPY 9.x** — mpy других версий не загрузятся.
-
-> Некоторые версии bundle отдают connection manager в виде каталога
-> `adafruit_connection_manager/` с модулем внутри — это нормально,
-> `HttpClient` создаёт `Session` по нескольким известным сигнатурам и
-> работает с обеими раскладками.
-
-## Модули, которые уже вшиты в прошивку Zest (в `lib/` класть не нужно)
-
-* `wifi` — управление Wi-Fi;
-* `socketpool` — пул сокетов;
-* `ssl` — TLS-контекст;
-* `json`, `os`, `sys`, `gc`, `time` — стандартные модули CircuitPython.
-
-## Опциональные зависимости самой ОС (не нужны fedyalib)
-
-Эти библиотеки ваша ОС может добавлять по своему усмотрению — ядро
-fedyalib их не импортирует:
-
-* `neopixel.mpy` — индикация на адресных LED;
-* `adafruit_mpu6050.mpy` и прочие сенсоры — если ОС их использует;
-* `adafruit_minimqtt.mpy` — MQTT, если бэкенд колонки работает по MQTT.
-
-## Проверка установки
-
-После копирования на диск структура должна выглядеть так:
-
-```
+```text
 CIRCUITPY/
 ├── code.py
 ├── os.json
-├── settings.toml            (создаёт пользователь)
-├── user_config.json         (создаёт ОС/claim, не удалять)
-├── plugins_state.json       (создают плагины, не удалять)
+├── settings.toml              # пользователь
+├── user_config.json           # пользователь/claim
+├── plugins_state.json         # плагины
 └── lib/
-    ├── fedyalib/
-    │   ├── __init__.py
-    │   ├── config.py
-    │   ├── context.py
-    │   ├── events.py
-    │   ├── logger.py
-    │   ├── net.py
-    │   └── ota.py
     ├── adafruit_requests.mpy
-    └── adafruit_connection_manager.mpy
+    ├── adafruit_connection_manager.mpy
+    └── fedyalib/
+        ├── __init__.py
+        ├── config.py
+        ├── context.py
+        ├── events.py
+        ├── logger.py
+        ├── net.py
+        └── ota.py
 ```
 
-Если `import fedyalib` проходит, а сетевой вызов падает с
-`NetworkError: adafruit_requests не установлен` — значит в `lib/`
-не хватает файлов из первой таблицы.
-
-## Ручная установка без менеджеров пакетов
-
-Внешние менеджеры пакетов (circup, pip для CircuitPython) на колонке не
-требуются: достаточно скопировать файлы обычным способом — через
-перетаскивание на диск `CIRCUITPY` или `mpremote cp`:
-
-```bash
-mpremote cp lib/adafruit_requests.mpy :
-mpremote cp lib/adafruit_connection_manager.mpy :
-mpremote cp -r fedyalib/ :lib/fedyalib/
-```
+Скопируйте файлы на смонтированный `CIRCUITPY` обычным файловым менеджером;
+файлов зависимостей в данном репозитории нет. Для HTTPS нужен рабочий SSL
+контекст и подключённая Wi-Fi сеть. Импорт fedyalib не проверяет сетевые
+зависимости: они загружаются при первом запросе. Другие библиотеки (LED,
+сенсоры, MQTT) и их зависимости добавляет сама ОС.
