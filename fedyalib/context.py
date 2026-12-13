@@ -77,7 +77,7 @@ class FedyaContext(object):
     # ------------------------------------------------------------------
     # Реестр обработчиков
     # ------------------------------------------------------------------
-    def on(self, name, handler):
+    def on(self, name, handler=None):
         """Регистрирует обработчик события и возвращает его (можно декоратором).
 
         Дубликаты игнорируются. Обработчик вызывается с одним аргументом —
@@ -88,6 +88,8 @@ class FedyaContext(object):
         :return: тот же handler (удобно для ``@ctx.on(TICK)``)
         :raises TypeError: если handler не callable
         """
+        if handler is None:
+            return lambda fn: self.on(name, fn)
         if not callable(handler):
             raise TypeError("обработчик события должен быть callable")
         bucket = self._handlers.get(name)
@@ -215,20 +217,24 @@ class FedyaContext(object):
         """
         self._running = True
         self.tick_count = 0
-        self.emit(READY, {"os_id": self.os_id, "os_version": self.os_version})
-        next_tick = time.monotonic()
-        while self._running:
-            now = time.monotonic()
-            if now >= next_tick:
-                next_tick = now + tick_period
-                ticks = self.tick_count
-                self.tick_count += 1
-                self.emit(TICK, {"ticks": ticks, "monotonic": now})
-                if self.tick_count % 16 == 0:
-                    gc.collect()
-                if max_ticks is not None and self.tick_count >= max_ticks:
-                    break
-            time.sleep(0.01)
+        try:
+            self.emit(READY, {"os_id": self.os_id, "os_version": self.os_version})
+            next_tick = time.monotonic()
+            while self._running:
+                now = time.monotonic()
+                if now >= next_tick:
+                    next_tick = now + tick_period
+                    ticks = self.tick_count
+                    self.tick_count += 1
+                    self.emit(TICK, {"ticks": ticks, "monotonic": now})
+                    if self.tick_count % 16 == 0:
+                        gc.collect()
+                    if max_ticks is not None and self.tick_count >= max_ticks:
+                        break
+                time.sleep(0.01)
+
+        finally:
+            self._running = False
 
     def stop(self):
         """Останавливает цикл :meth:`run` (идемпотентно)."""

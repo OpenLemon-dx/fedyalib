@@ -1,7 +1,7 @@
 # FEDYALIB_SPEC — техническая спецификация API для AI-агентов
 
 **Версия спецификации:** 1.0 (соответствует `fedyalib.__version__ = "0.1.0"`)
-**Целевая платформа:** Zest (форк CircuitPython 9.x, ESP32-S3 N16R8, 16 МБ Flash, 8 МБ PSRAM)
+**Целевая платформа:** Zest (форк CircuitPython 10.x, ESP32-S3 N16R8, 16 МБ Flash, 8 МБ PSRAM)
 **Назначение документа:** строгий контракт для генерации кода FedyaOS, форков ОС и плагинов поверх `fedyalib`.
 
 Этот документ — **единственный источник истины** по API. Если сгенерированный код ссылается на модуля/класс/метод, которого здесь нет, — код неверен.
@@ -96,7 +96,7 @@ Event.get(key, default=None) -> object   # data[key] если data dict, ина�
 | `CONFIG_CHANGED` | `"config_changed"` | ОС после записи конфига | `{"file": str, "keys": [str, ...]}` |
 | `PLUGIN_MESSAGE` | `"plugin_message"` | плагины | `{"plugin": str, ...}` — свободные ключи, `plugin` обязателен по договорённости |
 
-**Свои события:** именовать строго с префиксом `os_id` через двоеточие: `"my-fedya-os:toggle"`. Запрещено переопределять стандартные имена.
+**Свои события:** рекомендуется именовать с префиксом `os_id` через двоеточие: `"my-fedya-os:toggle"`. Библиотека не проверяет имена и полезную нагрузку.
 
 ---
 
@@ -121,7 +121,7 @@ FedyaContext(os_id=None, os_version=None, logger=None, config=None, base_dir="")
 Методы:
 
 ```python
-ctx.on(name, handler)            -> handler      # подписка; handler(event); дубликаты игнорируются; TypeError если не callable; возвращает handler → можно использовать как декоратор
+ctx.on(name, handler=None)       -> handler/decorator      # подписка; handler(event); дубликаты игнорируются; TypeError если не callable; возвращает handler → можно использовать как декоратор
 ctx.once(name, handler)          -> wrapper      # одноразовая подписка; wrapper сам отписывается после первого вызова
 ctx.off(name, handler=None)      -> bool         # отписка одного или всех обработчиков события
 ctx.handlers(name)               -> tuple        # копия списка обработчиков
@@ -182,19 +182,19 @@ cfg.load_settings(force=False) -> dict          # кэшируется; отсу
 
 # user_config.json
 cfg.load_user_config(force=False) -> dict       # кэшируется; битый/отсутствующий → {}
-cfg.save_user_config()                          # атомарная запись; OSError при сбое
+cfg.save_user_config()                          # tmp + bak; OSError при сбое
 cfg.get(key, default=None) -> object            # см. приоритет выше
 cfg.set_user(key, value) -> True                # один ключ + сохранение; соседние ключи не трогаются
 cfg.merge_user(defaults: dict) -> list          # добавляет ТОЛЬКО недостающие ключи; возвращает список добавленных
 
 # state.json (владелец — только fedyalib)
 cfg.get_state(key=None, default=None)           # key=None → весь dict
-cfg.set_state(key, value, save=True) -> True    # save=False — отложить запись flash
+cfg.set_state(key, value, save=True) -> True    # save=False — изменить кэш без записи; save_state(cfg.get_state()) сохранит
 cfg.save_state(state: dict)
 
 # произвольные JSON (для plugins_state.json и др.)
 cfg.read_json(name, default=None)               # имя берётся как basename (без подкаталогов)
-cfg.write_json(name, data)                      # атомарно
+cfg.write_json(name, data)                      # tmp + bak
 cfg.update_json(name, updates: dict) -> dict    # верхнеуровневое слияние + запись
 
 # канонические настройки колонки
@@ -276,7 +276,7 @@ http.close()     # закрыть Session (повторный запрос со�
 ```python
 parse_version(text) -> tuple[int, ...]
     # "1.2.3" → (1,2,3); "v2.0" → (2,0); "1.4.1-beta" → (1,4,1); None/пусто → (0,)
-compare_versions(a, b) -> -1 | 0 | 1    # нормализация длины нулями
+compare_versions(a, b) -> -1 | 0 | 1    # нормализация длины нулями; суффиксы игнорируются (не полная SemVer)
 ```
 
 ### 7.2 Манифесты
@@ -292,12 +292,15 @@ is_compatible(manifest, fedyalib_version=None) -> bool
     # min_fedyalib_version <= текущая версия fedyalib (поле может отсутствовать → True)
 
 is_zest_compatible(manifest, zest_version) -> bool
-    # min_zest_version <= zest_version; zest_version None → True (проверить нельзя)
+    # min_zest_version <= zest_version; zest_version None → True (проверка пропущена)
 
 check_update(manifest, current_version, fedyalib_version=None) -> dict
     # {"available": bool, "compatible": bool, "current": str, "latest": str, "description": str}
     # available = compatible и latest > current
     # raise OtaError: нет поля "version"
+
+# check_update не проверяет Zest и не отправляет события: вызывающая ОС делает это сама.
+# В примере min_zest_version предполагает нумерацию Zest по версии CircuitPython.
 
 fetch_remote_manifest(http, path="update.json", timeout=None) -> dict
     # http.get_json + проверка, что ответ — JSON-объект; raise OtaError / NetworkError
@@ -312,7 +315,7 @@ fetch_remote_manifest(http, path="update.json", timeout=None) -> dict
   "author": "vasya",
   "version": "0.1.0",
   "description": "...",
-  "min_zest_version": "9.0.0",
+  "min_zest_version": "10.0.0",
   "min_fedyalib_version": "0.1.0"
 }
 ```
@@ -322,7 +325,7 @@ fetch_remote_manifest(http, path="update.json", timeout=None) -> dict
 ```python
 download_file(http, url, dest_path, logger=None, max_bytes=None) -> tmp_path
     # скачивает в dest_path + ".tmp"; ОРИГИНАЛ НЕ ТРОГАЕТСЯ
-    # raise OtaError: is_reserved(dest_path), превышение max_bytes (по Content-Length),
+    # raise OtaError: is_reserved(dest_path), превышение max_bytes (заголовок или фактический размер),
     #                 неполная загрузка (len != Content-Length)
     # raise NetworkError: сетевые ошибки
 
@@ -332,12 +335,12 @@ stage_files(http, files, logger=None, max_bytes=None) -> list[(tmp, dest)]
     # raise OtaError: неверная запись, зарезервированная цель, сбой загрузки
 
 apply_staged(staged, logger=None) -> int
-    # dest → dest.bak (если есть), tmp → dest; при сбое — полный откат из .bak
+    # dest → dest.bak (если есть), tmp → dest; при сбое — попытка отката из .bak
     # после успеха .bak удаляются
     # raise OtaError: зарезервированная цель (проверяется ДО изменений), сбой перемещения
 
 install_update(http, files, logger=None, max_bytes=None) -> int
-    # stage_files + apply_staged; при сбое применения tmp удаляются, системное состояние восстановлено
+    # stage_files + apply_staged; при сбое применения tmp удаляются, откат выполняется best-effort
 
 cleanup_stale_tmp(base_dir="", logger=None) -> list[str]
     # удаляет осиротевшие *.tmp (best-effort); *.bak НЕ трогает
@@ -385,7 +388,7 @@ level_value(level: int | str, default=INFO) -> int
 
 1. OTA-манифест, содержащий любой из этих путей (включая подкаталоги: `plugins/settings.toml` и т.п.), отклоняется → `OtaError`.
 2. `settings.toml`, `user_config.json`, `plugins_state.json` не удаляются и не перезаписываются **никаким** кодом обновления.
-3. Запись этих файлов владельцем (через `ConfigManager`) разрешена и выполняется атомарно (`.tmp` → rename).
+3. Запись владельцем разрешена через `.tmp` и `.bak`; при ошибке восстановления или потере питания атомарность не гарантирована. Если `.bak` уже существует, запись не перезапишет его: восстановите данные вручную.
 4. Генерируемый код ОС не должен вызывать `os.remove`/`open(..., "w")` на этих путях напрямую — только через `ConfigManager`.
 
 ---
@@ -407,14 +410,14 @@ level_value(level: int | str, default=INFO) -> int
 ## 11. Правила для AI при генерации кода поверх fedyalib
 
 1. **Не выдумывайте API.** Используйте только методы/константы из §2–§8. Нет метода в спецификации — его нет в библиотеке. Запрещено: `ctx.register`, `ctx.dispatch`, `http.request_get`, `config.save`, `ota.update` и любые «похожие» имена. Сомнение → проверяйте по спецификации, не по аналогии из других библиотек.
-2. **Только CircuitPython-совместимый Python 9.x.** Запрещено импортировать: `asyncio`, `urllib`, `pathlib`, `typing` (в рантайме), `dataclasses`, `threading`, `subprocess`, `logging`, `io` (в части API), `requests` (CP-версии). Разрешено: `json`, `os`, `sys`, `gc`, `time`, `math`, `random`, `struct`, `binascii`, `wifi`, `socketpool`, `ssl`, `microcontroller`, `digitalio`, `audiopwmio` и модули железа. Аннотации типов в рантайме не использовать; документируйте типы в docstring.
+2. **Только совместимый с CircuitPython 10.x код.** Наличие модулей зависит от сборки; не предполагайте полное API CPython. Проверяйте модули и зависимости для конкретной платы; аннотации типов в рантайме не использовать.
 3. **Не хардкодьте секреты и URL.** `api_base_url`, `device_token`, `claim_code`, пароли Wi-Fi — только из `settings.toml` / `user_config.json` / аргументов. Запрещено писать в код реальные домены бэкендов и токены «по умолчанию».
 4. **Все обработчики — через `ctx.on`/`ctx.emit`/`ctx.call`.** Прямой вызов пользовательского кода без try/except запрещён. Ошибка плагина должна логироваться, а не ронять цикл.
 5. **Свои события — с префиксом `os_id`** (`"my-os:..."`). Стандартные имена из §3.2 не переопределять.
 6. **Не перезаписывайте защищённые файлы** (§9): не открывайте их на запись напрямую, не удаляйте, не включайте в списки файлов OTA/бэкапа. Все изменения настроек — через `ConfigManager`.
 7. **Берегите RAM/PSRAM:**
    * не кэшируйте большие строки/байты в глобальных переменных;
-   * большие файлы читайте порциями (но учтите: `download_file` держит тело файла в RAM — ограничивайте `max_bytes` для крупных файлов или пишите свой потоковый загрузчик поверх `get_raw`);
+   * большие файлы читайте порциями (но учтите: `download_file` держит тело файла в RAM — `max_bytes` предотвращает загрузку только при корректном Content-Length, иначе лимит проверяется после чтения; для надёжного ограничения RAM пишите потоковый загрузчик поверх `get_raw`);
    * вызывайте `gc.collect()` в долгих циклах (это уже делает `ctx.run` каждые 16 тиков);
    * избегайте утечек замыканий на `ctx` в плагинах: отписывайтесь через `ctx.off`, когда плагин выгружается;
    * предпочитайте `str.format()` и `__slots__`-классы.
@@ -461,3 +464,5 @@ finally:
 ```
 
 Все дальнейшие генерации (FedyaOS, форки, плагины) должны опираться на эту спецификацию и не расширять её молча: новое публичное API сначала фиксируется в `FEDYALIB_SPEC.md`, потом появляется в коде.
+
+**Файловая система:** запись из CircuitPython должна быть разрешена прошивке; USB-хост и устройство обычно не могут писать одновременно. Настройте `boot.py`/storage перед записью конфигурации или OTA. Удаление `.tmp` не рекурсивно; автоматического восстановления после потери питания нет.

@@ -7,10 +7,10 @@
   строкового вида ``"1.2.3"`` без сторонних зависимостей;
 * :func:`load_manifest` — чтение и валидация локального ``os.json``;
 * :func:`check_update` — решение «есть ли обновление» с учётом
-  ``min_fedyalib_version`` и ``min_zest_version``;
+  ``min_fedyalib_version``; ``min_zest_version`` проверяется отдельно;
 * :func:`stage_files` + :func:`apply_staged` — двухфазная установка:
   сначала **все** файлы скачиваются в ``*.tmp`` (исходники не трогаются),
-  затем атомарно подменяются с резервными копиями ``*.bak`` и откатом
+  затем подменяются с резервными копиями ``*.bak`` и попыткой отката
   при сбое;
 * отказ от записи в :data:`fedyalib.config.RESERVED_FILES`
   (``settings.toml``, ``user_config.json``, ``plugins_state.json``,
@@ -22,6 +22,7 @@ import os
 
 from .config import is_reserved
 from .logger import get_logger
+from .net import NetworkError
 from . import __version__ as _FEDYALIB_VERSION
 
 #: Имя локального манифеста ОС в корне CIRCUITPY.
@@ -70,7 +71,7 @@ def parse_version(text):
             else:
                 break
         parts.append(int(digits) if digits else 0)
-        if len(parts) >= 4:
+        if len(digits) != len(chunk) or len(parts) >= 4:
             break
     return tuple(parts) or (0,)
 
@@ -143,8 +144,8 @@ def is_zest_compatible(manifest, zest_version):
     """Проверяет манифест на совместимость с прошивкой Zest.
 
     :param manifest: dict манифеста
-    :param zest_version: строка версии прошивки (например ``"9.4.0"``);
-        None считается неизвестной версией — совместимость не подтверждена
+    :param zest_version: строка версии прошивки (например ``"10.0.0"``);
+        None означает, что проверка пропущена
     :return: True, если ``min_zest_version`` установлен и не превышает
         ``zest_version``; если ``zest_version`` не передан — True
         (проверку нельзя выполнить, но и запрещать старт не будем)
@@ -255,7 +256,7 @@ def download_file(http, url, dest_path, logger=None, max_bytes=None):
         response = http.get_raw(url)
         expected = None
         try:
-            raw_length = response.headers.get("Content-Length")
+            raw_length = response.headers.get("content-length") or response.headers.get("Content-Length")
             if raw_length:
                 expected = int(raw_length)
         except (ValueError, TypeError, AttributeError):
@@ -266,6 +267,8 @@ def download_file(http, url, dest_path, logger=None, max_bytes=None):
             )
         body = response.content
         written = len(body)
+        if max_bytes is not None and written > max_bytes:
+            raise OtaError("файл {} слишком большой ({} > {} байт)".format(url, written, max_bytes))
         if expected is not None and written != expected:
             raise OtaError(
                 "неполная загрузка {} ({}/{})".format(url, written, expected)
@@ -380,7 +383,7 @@ def apply_staged(staged, logger=None):
 
 
 def install_update(http, files, logger=None, max_bytes=None):
-    """Полный цикл установки: скачать всё во tmp, затем атомарно применить.
+    """Полный цикл установки: скачать всё во tmp, затем применить с откатом best-effort.
 
     :param http: :class:`fedyalib.net.HttpClient`
     :param files: список ``{"url", "path"}`` или кортежей ``(url, path)``

@@ -4,6 +4,6 @@
   "author": "your-nickname",
   "version": "0.1.0",
   "description": "Эталонный манифест ОС для колонки ФЕДЯ. Скопируйте файл как os.json в корень диска CIRCUITPY и заполните поля под свою ОС.",
-  "min_zest_version": "9.0.0",
+  "min_zest_version": "10.0.0",
   "min_fedyalib_version": "0.1.0"
 }

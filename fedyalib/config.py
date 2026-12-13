@@ -13,8 +13,8 @@
 
 * библиотека **не хардкодит** ни URL серверов, ни токенов: ``api_base_url``
   и ``device_token`` существуют только в пользовательских файлах;
-* запись JSON выполняется атомарно (``*.tmp`` → rename), чтобы сбой питания
-  не порвал файл настроек;
+* JSON сначала записывается во временный файл; при ошибке подмены
+  выполняется попытка восстановления из резервной копии;
 * обновление ОС не имеет права трогать :data:`PROTECTED_FILES`;
 * ``claim_device()`` пишет токен в ``user_config.json``, не затирая соседние
   ключи, поэтому пользовательские настройки переживают любое обновление.
@@ -104,16 +104,12 @@ def _read_json(path, default):
 
 
 def _write_json_atomic(path, data):
-    """Атомарно записывает JSON: сначала ``path.tmp``, затем rename.
+    """Пишет JSON через tmp и backup; восстановление при ошибке best-effort.
 
-    CircuitPython/FAT не гарантирует атомарность простой записи, поэтому
-    временный файл пишется целиком и только потом подменяет оригинал.
-
-    :param path: итоговый путь файла
-    :param data: JSON-сериализуемый объект (dict/list/str/число)
-    :raises OSError: если не удалось ни записать tmp, ни выполнить rename
+    Последовательность rename не гарантирует атомарность при потере питания.
     """
     tmp = path + ".tmp"
+    bak = path + ".bak"
     try:
         with open(tmp, "w") as handle:
             json.dump(data, handle)
@@ -124,21 +120,39 @@ def _write_json_atomic(path, data):
             pass
         raise
     try:
-        os.remove(path)
+        os.stat(path)
+        exists = True
     except OSError:
-        pass  # файла ещё нет — нормально
+        exists = False
     try:
-        os.rename(tmp, path)
-    except OSError:
-        # Rename недоступен (например, файл занят) — прямая запись.
-        try:
-            with open(path, "w") as handle:
-                json.dump(data, handle)
-        finally:
+        if exists:
+            # Не уничтожать резервную копию от предыдущего сбоя.
             try:
-                os.remove(tmp)
+                os.stat(bak)
             except OSError:
                 pass
+            else:
+                raise OSError("резервная копия уже существует: " + bak)
+            os.rename(path, bak)
+        try:
+            os.rename(tmp, path)
+        except OSError:
+            if exists:
+                try:
+                    os.rename(bak, path)
+                except OSError:
+                    pass
+            raise
+        if exists:
+            try:
+                os.remove(bak)
+            except OSError:
+                pass
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +253,7 @@ class ConfigManager(object):
         self.log = logger or get_logger("config")
         self._settings = None
         self._user = None
+        self._state = None
 
     # ------------------------------------------------------------------
     # Внутренние пути
@@ -301,7 +316,7 @@ class ConfigManager(object):
         return self._user
 
     def save_user_config(self):
-        """Атомарно сохраняет user_config.json.
+        """Сохраняет user_config.json через tmp и backup.
 
         :raises OSError: при ошибке записи
         """
@@ -377,9 +392,10 @@ class ConfigManager(object):
         :param default: значение при отсутствии ключа/файла
         :return: значение, весь dict или default
         """
-        state = _read_json(self.path(STATE_FILE), {})
-        if not isinstance(state, dict):
-            state = {}
+        if self._state is None:
+            state = _read_json(self.path(STATE_FILE), {})
+            self._state = state if isinstance(state, dict) else {}
+        state = self._state
         if key is None:
             return state
         return state.get(key, default)
@@ -393,9 +409,7 @@ class ConfigManager(object):
             :meth:`save_state` позже; так реже пишется flash)
         :return: True
         """
-        state = _read_json(self.path(STATE_FILE), {})
-        if not isinstance(state, dict):
-            state = {}
+        state = self.get_state()
         state[key] = value
         if save:
             _write_json_atomic(self.path(STATE_FILE), state)
@@ -406,7 +420,8 @@ class ConfigManager(object):
 
         :param state: dict состояния
         """
-        _write_json_atomic(self.path(STATE_FILE), state if isinstance(state, dict) else {})
+        self._state = state if isinstance(state, dict) else {}
+        _write_json_atomic(self.path(STATE_FILE), self._state)
 
     # ------------------------------------------------------------------
     # Произвольные пользовательские JSON (plugins_state.json и др.)
@@ -426,7 +441,7 @@ class ConfigManager(object):
         return data
 
     def write_json(self, name, data):
-        """Атомарно записывает произвольный JSON-файл.
+        """Записывает произвольный JSON через tmp и backup.
 
         Файл из :data:`PROTECTED_FILES` записывать можно: защита действует
         для OTA-манифеста, а не для владельца файла.
